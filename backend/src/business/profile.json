@@ -1,0 +1,151 @@
+{
+  "title": "纸港修书·慈善修书外援金拨备",
+  "subtitle": "从含大量零支出的修书班次估计外请装订工时的拨备金额，按社群站点管理有限补贴。",
+  "team": "纸港公益修书站联合会，8 人覆盖 6 个社区志愿修书站",
+  "workflow": "站点接到捐赠修书任务后，活页重缝通常由志愿者完成，只有复杂裂脊或装帧再接需要外请。出纳月底才看到收据，周初仍按站点平摊拨备。",
+  "pain_points": [
+    "大量历史任务没有外请费用，直接拟合 log(金额) 会丢弃这些记录。",
+    "小额与高负荷任务按同一均值拨备，周末难以挪款。",
+    "财务需要分站拨备与超额待议条目。"
+  ],
+  "upstream": "各站任务的册数、脊损比、志愿时长和历史外请实付金额。",
+  "downstream": "财务得到按站汇总的获拨、待议、无需预留金额及总余额。",
+  "labels": {
+    "datasets": "站点修书任务册",
+    "runs": "修书外援拨备测算",
+    "results": "任务预计外请费用",
+    "handoff": "站点拨备与待议表",
+    "input": "修书任务 CSV",
+    "action": "外援拨备"
+  },
+  "algorithm": "复合 Poisson–Gamma Tweedie GLM",
+  "method": "以 power=1.5 的对数链接 Tweedie 回归建模零与正值并存的外请费用。仅用参考任务拟合标准化和回归；留出集计算 deviance 及 MAE，并与恒均值比较。候选金额取整到元，低额由站点统筹。其余按脊损、候估金额及编号稳定排序，同一拨备预算逐单扣减。",
+  "seed_name": "纸港_六站外援拨备_2026-11-29.csv",
+  "scenario": [
+    "08:05 各站上交 260 历史任务、80 留出任务和 8 新任务。",
+    "08:20 导入新任务版本，核对零外请记录数。",
+    "08:45 财务把本周拨备上限设为 1600 元。",
+    "08:50 查看留出偏差与恒均值基线。",
+    "09:10 复核高脊损任务先获拨，超额度任务待议。",
+    "09:30 签发表交各站外援联络人。"
+  ],
+  "columns": [
+    {
+      "key": "sample_id",
+      "label": "样本编号",
+      "type": "text"
+    },
+    {
+      "key": "split",
+      "label": "阶段",
+      "type": "text",
+      "choices": [
+        "参考",
+        "留出",
+        "待处理"
+      ]
+    },
+    {
+      "key": "station",
+      "label": "站点",
+      "type": "text",
+      "choices": [
+        "东廊",
+        "北埠",
+        "桥南",
+        "松岭",
+        "西桥",
+        "内湾"
+      ]
+    },
+    {
+      "key": "books",
+      "label": "册数",
+      "type": "number",
+      "min": 1,
+      "max": 150
+    },
+    {
+      "key": "spine_damage",
+      "label": "裂脊率",
+      "type": "number",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "key": "volunteer_hours",
+      "label": "可用志愿时长",
+      "type": "number",
+      "min": 0,
+      "max": 60
+    },
+    {
+      "key": "cost",
+      "label": "外请费用（元）",
+      "type": "number",
+      "min": 0,
+      "max": 10000,
+      "optional": true
+    }
+  ],
+  "parameter": {
+    "key": "budget",
+    "label": "本批拨备（元）",
+    "default": 1600,
+    "min": 100,
+    "max": 10000,
+    "step": 1,
+    "description": "已拨总额以该上限为准，金额低于 80 元交站点统筹。"
+  },
+  "result_columns": [
+    {
+      "key": "sample_id",
+      "label": "样本编号"
+    },
+    {
+      "key": "station",
+      "label": "站点"
+    },
+    {
+      "key": "spine_damage",
+      "label": "裂脊率"
+    },
+    {
+      "key": "forecast",
+      "label": "候估费用（元）"
+    },
+    {
+      "key": "reserved",
+      "label": "拨备（元）"
+    },
+    {
+      "key": "decision",
+      "label": "处置"
+    }
+  ],
+  "chart": {
+    "key": "forecast",
+    "label": "候估费用（元）"
+  },
+  "verification": {
+    "path": "/api/domain/station-reserves/{run_id}",
+    "assertions": [
+      {
+        "sample_id": "PG-P01",
+        "key": "decision",
+        "value": "已拨"
+      },
+      {
+        "sample_id": "PG-P08",
+        "key": "decision",
+        "value": "站点统筹"
+      },
+      {
+        "sample_id": "PG-P01",
+        "key": "forecast",
+        "min": 400,
+        "max": 1300
+      }
+    ]
+  }
+}
