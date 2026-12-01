@@ -20,7 +20,30 @@
 | 修书外援拨备测算 | `POST /api/runs` 提交异步计算，`GET /api/runs/{id}` 读取状态、结果和指标 |
 | 任务预计外请费用 | `GET /api/domain/station-reserves/{run_id}` 提供下游结构化数据，`GET /api/runs/{id}/csv` 导出明细 |
 | 站点拨备与待议表 | `POST /api/runs/{id}/review` 复核签发，`GET /api/runs/{id}/handoff.csv` 导出已签发项目 |
+| 周末机动班派班 | `POST /api/dispatch/plan` 按场景求 maximin 最优分班，`POST /api/dispatch/confirm` 两批并发确认，`GET /api/dispatch/ledger` 班次与节省对账 |
 | 审计 | `GET /api/audit` 读取导入、计算、签发、退回记录 |
+
+## 周末机动班派班
+
+周末几批修书单共用同一组机动班。引擎位于 `backend/src/business/dispatch/`，与拨备链路相互独立，纯函数 + 显式状态，可离线测算或经接口调用。
+
+- **按站重抽历史（含零元）**：每个站点用本站已有费用记录重抽训练，零元外请记录同样入模。各站拟合同一组三模型——Tweedie GLM、Hurdle-Gamma（零/正二分类 × Gamma）、MLP，结构、超参与随机种子一致，仅训练样本按站不同。
+- **整班派给一张单**：一个机动班不可拆分、不可跨站，只能整班派给同站的一张修书单；班次与单均不重叠。
+- **志愿时长限于本站历史范围**：派班后志愿时长 = 原时长 + 班次时长，并截断到本站历史 `[min, max]`，越界会标记 `hours_capped`。
+- **派班前后费用与节省**：同一组模型分别估派班前、后的外请费，单模型节省 = 派班前 − 派班后（不为负）；以三个模型节省额的**最小值**作为该派班的保守节省额。
+- **各站一起分班、maximin**：各站点同时求解班次—单匹配，最大化「各模型估出的最低节省额」之和；小规模式穷举保证全局最优且可复现。
+- **两批并发确认**：两批可同时提交，抢到同一班时认**先确认**的一批；输家按剩余班次重算。重算后最低节省额下降则返回 `needs_reconfirmation`，必须显式 `accept_replan` 重新确认；未下降则直接确认。
+- **无班可派沿用原排班**：没有可用班次或没有正节省派法时返回空派班（`no_shift_fallback`，节省为 0）。
+- **可对账**：确认后 `GET /api/dispatch/ledger` 核对班次唯一归属、各批班次与节省金额，`reconciled=true` 表示占用表与方案完全一致、无重叠。
+
+离线演示（无需数据库）：
+
+```bash
+cd backend
+python -m src.business.dispatch.demo
+```
+
+接口以 `POST /api/dispatch/plan` 提交 `history`（含零元）、`orders`（带 `batch_id`）、`shifts` 与目标 `batch_id`，返回各站模型诊断与该批最优分班；`/api/dispatch/confirm` 与 `/api/dispatch/ledger` 基于进程内演示注册表（带锁）演示两批抢班、重算、重新确认与对账。
 
 ## 模型与输入
 
@@ -87,6 +110,7 @@ curl -fsS http://127.0.0.1:19504/api/auth/login \
 - `backend/src/business` 存放数据生成、核心算法和业务交接，`models/routes/services` 管理存储、认证、任务和复核，`scripts/seed_demo.py` 与 `migrations` 负责初始化。
 - `BACKEND_PORT`、`DB_PORT` 控制本机端口，`SEED_DEMO` 控制启动演示数据，`DB_PASSWORD` 和 `JWT_SECRET` 配置连接与签名。部署时使用独立签名密钥及数据库密码，并关闭演示数据。
 - `Role`、`Stage`、`Decision` 位于 `src/constants/workflow.py`，用于 JWT、运行响应和复核接口。
+- 派班引擎的纯逻辑与接口测试位于 `backend/tests/`，本地执行 `python -m pytest tests/ -q`（需安装 `requirements.txt` 中的 pytest）。
 - 停止本项目用 `docker compose down`，保留数据库与计算产物命名卷。
 
 本项目采用 MIT 许可，详见 LICENSE。
